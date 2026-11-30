@@ -4,6 +4,7 @@
 !app.py
 !knowledge_rag.py
 !demo_access.py
+!account_access.py
 !quota_limits.py
 !video_analysis.py
 !knowledge/
