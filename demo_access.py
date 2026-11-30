@@ -12,20 +12,24 @@ from quota_limits import QUOTA_SCRIPT, positive_limit
 class DemoAccess:
     """Bound public usage across replicas and restarts; IPs are not identities."""
 
-    def __init__(self, redis_store):
+    def __init__(self, redis_store, *, mode="demo"):
+        if mode not in {"demo", "account"}:
+            raise ValueError("Invalid quota mode.")
+        self.mode = mode
+        prefix = "COACH_DEMO" if mode == "demo" else "COACH_ACCOUNT"
         if redis_store is None:
-            raise ValueError("COACH_REDIS_URL is required in demo mode.")
-        if not os.environ.get("COACH_DEMO_GLOBAL_PER_DAY", "").strip():
-            raise ValueError("COACH_DEMO_GLOBAL_PER_DAY must be explicitly set in demo mode.")
+            raise ValueError(f"COACH_REDIS_URL is required in {mode} mode.")
+        if not os.environ.get(prefix + "_GLOBAL_PER_DAY", "").strip():
+            raise ValueError(f"{prefix}_GLOBAL_PER_DAY must be explicitly set.")
         self.redis = redis_store
-        enabled = os.environ.get("COACH_DEMO_ENABLED", "1").strip()
+        enabled = os.environ.get(prefix + "_ENABLED", "1").strip()
         if enabled not in {"0", "1"}:
-            raise ValueError("COACH_DEMO_ENABLED must be 0 or 1.")
+            raise ValueError(f"{prefix}_ENABLED must be 0 or 1.")
         self.enabled = enabled == "1"
-        self.global_per_day = positive_limit("COACH_DEMO_GLOBAL_PER_DAY", 100, 1000)
-        self.global_per_minute = positive_limit("COACH_DEMO_GLOBAL_PER_MINUTE", 20, 120)
-        self.ip_per_day = positive_limit("COACH_DEMO_IP_PER_DAY", 60, 200)
-        self.ip_per_minute = positive_limit("COACH_DEMO_IP_PER_MINUTE", 8, 60)
+        self.global_per_day = positive_limit(prefix + "_GLOBAL_PER_DAY", 100, 1000)
+        self.global_per_minute = positive_limit(prefix + "_GLOBAL_PER_MINUTE", 20, 120)
+        self.ip_per_day = positive_limit(prefix + "_IP_PER_DAY", 60, 200)
+        self.ip_per_minute = positive_limit(prefix + "_IP_PER_MINUTE", 8, 60)
         self.upload_global_per_minute = positive_limit("COACH_UPLOAD_GLOBAL_PER_MINUTE", 8, 60)
         self.upload_global_per_day = positive_limit("COACH_UPLOAD_GLOBAL_PER_DAY", 60, 1000)
         self.upload_ip_per_minute = positive_limit("COACH_UPLOAD_IP_PER_MINUTE", 4, 30)
@@ -56,10 +60,10 @@ class DemoAccess:
         minute, day = now.strftime("%Y%m%d%H%M"), now.strftime("%Y%m%d")
         address = self.address_key(request)
         keys = [
-            f"{{coach-quota}}:demo:ip:{address}:minute:{minute}",
-            f"{{coach-quota}}:demo:ip:{address}:day:{day}",
-            f"{{coach-quota}}:demo:global:minute:{minute}",
-            f"{{coach-quota}}:demo:global:day:{day}",
+            f"{{coach-quota}}:{self.mode}:ip:{address}:minute:{minute}",
+            f"{{coach-quota}}:{self.mode}:ip:{address}:day:{day}",
+            f"{{coach-quota}}:{self.mode}:global:minute:{minute}",
+            f"{{coach-quota}}:{self.mode}:global:day:{day}",
         ]
         limits = [self.ip_per_minute, self.ip_per_day, self.global_per_minute, self.global_per_day]
         expiries = [120, 172800, 120, 172800]
@@ -73,7 +77,7 @@ class DemoAccess:
             expiries.extend([120, 172800])
             weights.extend([1, 1])
         await self.reserve(keys, limits, expiries, weights,
-                           "Video analysis or demo" if video_quota is not None else "Public demo",
+                           "Video analysis or demo" if video_quota is not None else "Public service",
                            check_only=check_only)
 
     async def admit_video_upload(self, request: Request, video_quota):
@@ -91,3 +95,14 @@ class DemoAccess:
                   self.upload_global_per_minute, self.upload_global_per_day]
         await self.reserve(keys, limits, [120, 172800, 120, 172800], [1] * 4, "Video upload")
         await self.charge(request, video_quota, check_only=True)
+
+    async def admit_account_request(self, request: Request):
+        """Protect the upstream authentication service before token verification."""
+        now = datetime.now(timezone.utc)
+        minute = now.strftime("%Y%m%d%H%M")
+        address = self.address_key(request)
+        await self.reserve(
+            [f"{{coach-quota}}:account:auth:ip:{address}:{minute}",
+             f"{{coach-quota}}:account:auth:global:{minute}"],
+            [30, 120], [120, 120], [1, 1], "Account request",
+        )

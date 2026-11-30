@@ -101,3 +101,41 @@ Before distributing, manually verify:
 - The installer works on clean Windows and Linux machines.
 
 Model and Redis unit tests use simulated services. The [deployment guide](../desktop/JUDGE_DEMO.md) covers live and packaged verification.
+
+## Account and subscription foundation (staging)
+
+The separate `COACH_AUTH_MODE=account` service verifies Supabase access tokens
+with Supabase Auth and uses an RPC executable only by the backend secret role.
+The authenticated user's UUID is derived server-side. The SQL migration is
+`supabase/migrations/202611290001_account_entitlements.sql`. Apply it once to
+a dedicated development project, never to an unrelated production database.
+Use the publishable and secret API keys in the matching backend runtime
+environment variables from `.env.example`. Do not commit keys. Keep the
+existing guest demo and private service unchanged.
+
+Initial, provisional allowances: permanent Free (30 text, 3 video per UTC
+calendar month); optional Pro trial (50 text, 5 video total, 168 hours, one per
+verified account); Pro (500 text, 50 video per UTC calendar month in staging,
+only with a server-managed unexpired paid entitlement). A trial starts only
+on explicit request, needs no card, never charges, and returns to Free on
+expiry. Free allowance is preserved if a trial expires in the same month.
+Paid entitlements are reserved for a later verified billing integration; no
+payment or public self-service activation is implemented.
+
+Authenticated endpoints: `GET /v1/account` returns plan, remaining units and
+period/trial expiry; `POST /v1/account/trial` starts the one-time trial and
+returns status. Both require a verified user access token. Chat and clip
+routes also require it in account mode, with account, IP, and global limits.
+Use `COACH_ACCOUNT_AI_ENABLED=0` (default) to test accounts without any model
+calls. For local integration tests use the mocked provider or a local model.
+Do not enable hosted AI until provider eligibility, privacy and a monetary
+budget are verified. The Redis cap measures calls, not exact spending.
+Keep commercial staging isolated from the public demo and its provider
+credentials. Account status is checked online; short access-token lifetimes
+and explicit server-side suspension are important because logout does not
+necessarily revoke an already issued access token immediately.
+
+Next: desktop sign-in/session refresh and account UI; verified checkout and
+webhook-based entitlement changes with billing-period allowance; durable
+provider cost ledger and monetary ceiling; signup-abuse, account deletion,
+privacy, code-signing, clean-machine and clip-quality release gates.
