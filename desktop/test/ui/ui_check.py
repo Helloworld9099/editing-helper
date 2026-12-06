@@ -24,7 +24,7 @@ STUB = """
   window.coach = {
     accountAction: async (action, input) => {
       calls.push(['account', action, Object.keys(input || {})]);
-      if (action === 'signup') return {ok:true,signedIn:false,message:'Check your email for the confirmation code.'};
+      if (action === 'signup') return {ok:true,signedIn:false,confirmationRequired:true,confirmationEmail:input.email,message:'Confirmation email requested successfully.'};
       if (action === 'verify' || action === 'login') account = {ok:true,signedIn:true,persistent:true,
         plan:'free',trial_available:true,period_ends_at:'2027-01-01T00:00:00Z',text_remaining:30,video_remaining:3};
       if (action === 'trial') account = {...account,plan:'pro_trial',trial_available:false,text_remaining:50,video_remaining:5};
@@ -369,10 +369,17 @@ with sync_playwright() as pw:
     check("accounts: signup and login visible; developer credentials hidden",
           p.is_visible("#accountSection") and p.is_visible("#accountLogin")
           and p.is_hidden("#url") and p.is_hidden("#accessToken"), errs)
+    check("accounts: confirmation code hidden before signup", p.is_hidden("#accountConfirmation"))
     p.fill("#accountEmail", "test@example.com")
-    p.fill("#accountPassword", "a-long-test-password")
+    p.fill("#accountPassword", "weakpassword")
     p.click("#accountSignup")
-    p.wait_for_function("() => document.querySelector('#accountMessage').textContent.includes('confirmation code')")
+    check("accounts: weak password rejected before IPC and confirmation remains hidden",
+          "12 characters" in p.inner_text("#accountMessage") and p.is_hidden("#accountConfirmation")
+          and not p.evaluate("window.__calls.some(c=>c[0]==='account'&&c[1]==='signup')"))
+    p.fill("#accountPassword", "Long-test-password1!")
+    p.click("#accountSignup")
+    p.wait_for_function("() => !document.querySelector('#accountConfirmation').hidden")
+    check("accounts: confirmation only appears after successful signup", p.is_visible("#accountCode"))
     check("accounts: password cleared after signup", p.input_value("#accountPassword") == "")
     p.fill("#accountCode", "123456")
     p.click("#accountVerify")

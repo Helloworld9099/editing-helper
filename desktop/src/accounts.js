@@ -30,10 +30,35 @@ function emailInput(email) {
   }
   return email.trim();
 }
+const PASSWORD_REQUIREMENTS = 'Use at least 12 characters, including an uppercase letter, a lowercase letter, a number and a special character.';
+const PASSWORD_SYMBOLS = "!@#$%^&*()_+-=[]{};'\\:\"|<>?,./`~";
 function passwordInput(password, signup = false) {
-  if (typeof password !== 'string' || password.length > 1024 ||
-      password.length < (signup ? 12 : 1)) throw error(signup ? 'Use a password of at least 12 characters.' : 'Enter your password.');
+  if (typeof password !== 'string' || password.length > 1024 || !password.length) {
+    throw error(signup ? PASSWORD_REQUIREMENTS : 'Enter your password.');
+  }
+  if (signup && ([...password].length < 12 || !/[A-Z]/.test(password) ||
+      !/[a-z]/.test(password) || !/[0-9]/.test(password) ||
+      ![...password].some(c => PASSWORD_SYMBOLS.includes(c)))) throw error(PASSWORD_REQUIREMENTS);
+  if (signup && Buffer.byteLength(password, 'utf8') > 72) throw error('Use a password of no more than 72 UTF-8 bytes.');
   return password;
+}
+const AUTH_ERRORS = Object.freeze({
+  email_address_not_authorized: 'Supabase email delivery is restricted to project team addresses. Use a team email or configure custom SMTP.',
+  over_email_send_rate_limit: 'Email sending limit reached. Wait before requesting another code.',
+  over_request_rate_limit: 'Too many authentication requests. Try again later.',
+  email_not_confirmed: 'Confirm your email before signing in. Use Create account again to request a confirmation code.',
+  signup_disabled: 'Account creation is disabled in Supabase. Enable new user signups.',
+  email_provider_disabled: 'Email authentication is disabled in Supabase.',
+  weak_password: PASSWORD_REQUIREMENTS,
+  otp_expired: 'The code is invalid or expired. Request a new confirmation email.',
+  captcha_failed: 'Signup requires a security verification that is not available in this preview.',
+  unexpected_failure: 'Supabase could not complete the request. Check Authentication logs.',
+});
+function authFailure(result, fallback) {
+  return Object.hasOwn(AUTH_ERRORS, result.code) ? AUTH_ERRORS[result.code]
+    : result.status === 429 ? 'Too many authentication attempts. Try again later.'
+    : result.status >= 500 ? 'Supabase could not complete the request. Check Authentication logs and email settings.'
+    : fallback;
 }
 async function requestJson(fetcher, target, options) {
   let response;
@@ -42,10 +67,6 @@ async function requestJson(fetcher, target, options) {
       ...options, redirect: 'error', signal: AbortSignal.timeout(12000),
       headers: { Accept: 'application/json', ...options.headers },
     });
-    if (!response.ok) {
-      await response.body?.cancel();
-      return { status: response.status, data: null };
-    }
     if (response.status === 204 || !response.body) return { status: response.status, data: null };
     const reader = response.body.getReader();
     const chunks = [];
@@ -60,6 +81,12 @@ async function requestJson(fetcher, target, options) {
       }
     } finally { reader.releaseLock(); }
     const raw = Buffer.concat(chunks).toString('utf8');
+    if (!response.ok) {
+      // Map only known machine-readable error codes; never display raw provider errors.
+      let code;
+      try { const parsed = JSON.parse(raw); code = parsed.error_code ?? parsed.code; } catch { /* generic error */ }
+      return { status: response.status, code: typeof code === 'string' && Object.hasOwn(AUTH_ERRORS, code) ? code : undefined, data: null };
+    }
     return { status: response.status, data: raw ? JSON.parse(raw) : null };
   } catch { throw error(UNAVAILABLE); }
 }
@@ -99,6 +126,7 @@ class AccountSession {
     this.queue = Promise.resolve();
     this.restored = false;
     this.persistent = false;
+    this.pendingEmail = '';
   }
   serial(task) {
     const job = this.queue.then(task);
@@ -114,6 +142,7 @@ class AccountSession {
   }
   async save(session) {
     this.session = session;
+    this.pendingEmail = '';
     this.persistent = false;
     try {
       if (await this.storage.canStoreToken(this.safeStorage)) {
@@ -129,6 +158,7 @@ class AccountSession {
   }
   async forget() {
     this.session = null;
+    this.pendingEmail = '';
     this.persistent = false;
     this.restored = true;
     try { this.storage.clearToken(this.file); }
@@ -177,32 +207,50 @@ class AccountSession {
       try {
         if (action === 'status') {
           try { return { ok: true, ...(await this.statusRequest()) }; }
-          catch (e) { if (e.status === 401) return { ok: true, signedIn: false }; throw e; }
+          catch (e) {
+            if (e.status === 401) return { ok: true, signedIn: false,
+              confirmationRequired: Boolean(this.pendingEmail),
+              confirmationEmail: this.pendingEmail };
+            throw e;
+          }
         }
         if (action === 'signup') {
           if (this.session) throw error('Sign out before creating another account.');
-          const result = await this.auth('signup', { email: emailInput(input.email), password: passwordInput(input.password, true) });
+          this.pendingEmail = '';
+          const email = emailInput(input.email);
+          const result = await this.auth('signup', { email, password: passwordInput(input.password, true) });
           if (result.status >= 200 && result.status < 300) {
-            // Do not auto-sign-in or use an unconfirmed signup response.
-            return { ok: true, signedIn: false, confirmationRequired: true,
-              message: 'Check your email for the confirmation code, then verify below.' };
+            // GoTrue returns a User directly, or a wrapped user. An empty
+            // identities list can be an obfuscated duplicate signup; never
+            // claim a confirmation was sent for that response.
+            const data = result.data;
+            const user = data?.user ?? data;
+            if (data?.access_token || data?.session || user?.email_confirmed_at) {
+              throw error('Email confirmation must be enabled in Supabase. Sign in only after verification.');
+            }
+            if (!user?.id || !Array.isArray(user.identities) || !user.identities.length ||
+                !Number.isFinite(Date.parse(user.confirmation_sent_at))) {
+              throw error('No new confirmation email was reported. Try signing in, or check the signup and email settings.');
+            }
+            this.pendingEmail = email;
+            return { ok: true, signedIn: false, confirmationRequired: true, confirmationEmail: email,
+              message: 'Confirmation email requested successfully. Check your inbox and spam folder.' };
           }
-          if (result.status === 429) throw error('Too many signup attempts. Try again later.');
-          throw error('Could not create account. Check your email and password or try signing in.');
+          throw error(authFailure(result, 'Could not create account. Check your email and password or try signing in.'));
         }
         if (action === 'verify' || action === 'login') {
           if (this.session) throw error('Sign out before switching accounts.');
           const email = emailInput(input.email);
           let result;
           if (action === 'verify') {
+            if (email.toLowerCase() !== this.pendingEmail.toLowerCase()) throw error('Create your account and request a confirmation email first.');
             if (typeof input.code !== 'string' || !/^\d{6}$/.test(input.code)) throw error('Enter the six-digit email code.');
             result = await this.auth('verify', { email, token: input.code, type: 'email' });
           } else {
             result = await this.auth('token?grant_type=password', { email, password: passwordInput(input.password) });
           }
-          if (result.status === 429) throw error('Too many authentication attempts. Try again later.');
-          if (result.status !== 200) throw error(action === 'verify' ?
-            'Invalid or expired code. Request another confirmation email.' : 'Could not sign in. Check your email, password and email confirmation.');
+          if (result.status !== 200) throw error(authFailure(result, action === 'verify' ?
+            'Invalid or expired code. Request another confirmation email.' : 'Could not sign in. Check your email, password and email confirmation.'));
           await this.save(validateSession(result.data));
           this.restored = true;
           return { ok: true, ...(await this.statusRequest()) };
@@ -225,7 +273,9 @@ class AccountSession {
         throw error('Unknown account action.');
       } catch (e) {
         // Only application-owned messages; do not expose raw provider or token data.
-        return { ok: false, signedIn: Boolean(this.session), message: e.status !== undefined ? e.message : UNAVAILABLE };
+        return { ok: false, signedIn: Boolean(this.session),
+          confirmationRequired: Boolean(this.pendingEmail), confirmationEmail: this.pendingEmail,
+          message: e.status !== undefined ? e.message : UNAVAILABLE };
       }
     });
   }

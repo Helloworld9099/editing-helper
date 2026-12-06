@@ -84,12 +84,25 @@
     const section = $('accountSection');
     section.hidden = false;
     let working = false;
+    let confirmationEmail = '';
     const controls = [...section.querySelectorAll('input, button')];
+    function syncConfirmation() {
+      $('accountConfirmation').hidden = !confirmationEmail ||
+        $('accountEmail').value.trim().toLowerCase() !== confirmationEmail.toLowerCase();
+      if ($('accountConfirmation').hidden) $('accountCode').value = '';
+    }
+    $('accountEmail').addEventListener('input', syncConfirmation);
     function renderAccount(result) {
       $('accountMessage').textContent = result.message || '';
       const signedIn = result.signedIn === true;
       $('accountCredentials').hidden = signedIn;
       $('accountSummary').hidden = !signedIn;
+      if (signedIn) confirmationEmail = '';
+      else if (typeof result.confirmationRequired === 'boolean') {
+        confirmationEmail = result.confirmationRequired && typeof result.confirmationEmail === 'string' ? result.confirmationEmail : '';
+        if (confirmationEmail && !$('accountEmail').value.trim()) $('accountEmail').value = confirmationEmail;
+      }
+      syncConfirmation();
       if (signedIn) {
         const labels = { free: 'Free', pro_trial: 'Pro trial', pro: 'Pro' };
         $('accountPlan').textContent = labels[result.plan] || 'Signed in';
@@ -107,6 +120,19 @@
     }
     async function accountAction(action) {
       if (working) return;
+      if (action === 'verify' && $('accountConfirmation').hidden) return;
+      if (action === 'signup') {
+        confirmationEmail = '';
+        syncConfirmation();
+        const password = $('accountPassword').value;
+        const symbols = "!@#$%^&*()_+-=[]{};'\\:\"|<>?,./`~";
+        if ([...password].length < 12 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) ||
+            !/[0-9]/.test(password) || ![...password].some(c => symbols.includes(c))) {
+          $('accountMessage').textContent = 'Use at least 12 characters, including an uppercase letter, a lowercase letter, a number and a special character.';
+          $('accountPassword').focus();
+          return;
+        }
+      }
       if (action === 'trial' && !window.confirm('Start your one-time seven-day Pro trial now? No payment is required.')) return;
       working = true;
       controls.forEach(control => { control.disabled = true; });
@@ -129,6 +155,7 @@
       if (!result || typeof result !== 'object') result = { ok: false, message: 'Account service unavailable.' };
       if (result.ok || typeof result.signedIn === 'boolean') renderAccount(result);
       else $('accountMessage').textContent = result.message || 'Account service unavailable.';
+      if (action === 'signup' && result.ok && !$('accountConfirmation').hidden) $('accountCode').focus();
     }
     for (const [id, action] of Object.entries({
       accountLogin: 'login', accountSignup: 'signup', accountVerify: 'verify',

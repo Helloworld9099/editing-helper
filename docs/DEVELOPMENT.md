@@ -164,3 +164,20 @@ Only the refresh token is stored, encrypted through the OS keyring and bound
 to the configured origins. If secure storage is unavailable, the session is
 memory-only. Tokens never cross the renderer bridge. Signing out attempts
 to revoke the current refresh session and clears the local saved token.
+
+### Signup and authentication troubleshooting
+
+For this preview set `COACH_ACCOUNT_ENABLED=1` and keep
+`COACH_ACCOUNT_AI_ENABLED=0`. The first setting controls account-route
+admission, while the second disables model calls only. Supabase sends
+confirmation email independently of these flags.
+
+In Supabase Auth > Providers > Email, enable Confirm email, set minimum
+password length to 12, and require lowercase, uppercase, digits and symbols.
+The preview validates this policy before sending a signup request. The
+server setting is necessary because other clients can call Supabase directly.
+The verification field only opens after the signup response reports a real
+pending confirmation. Provider acceptance does not establish inbox delivery.
+If the built-in mail service rejects the recipient or limits sending, use
+a project team email for testing or configure custom SMTP. Review Auth logs
+for the exact error code; never share access tokens, passwords or OTPs.
