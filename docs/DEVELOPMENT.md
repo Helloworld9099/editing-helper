@@ -101,3 +101,83 @@ Before distributing, manually verify:
 - The installer works on clean Windows and Linux machines.
 
 Model and Redis unit tests use simulated services. The [deployment guide](../desktop/JUDGE_DEMO.md) covers live and packaged verification.
+
+## Account and subscription foundation (staging)
+
+The separate `COACH_AUTH_MODE=account` service verifies Supabase access tokens
+with Supabase Auth and uses an RPC executable only by the backend secret role.
+The authenticated user's UUID is derived server-side. The SQL migration is
+`supabase/migrations/202611290001_account_entitlements.sql`. Apply it once to
+a dedicated development project, never to an unrelated production database.
+Use the publishable and secret API keys in the matching backend runtime
+environment variables from `.env.example`. Do not commit keys. Keep the
+existing guest demo and private service unchanged.
+
+Initial, provisional allowances: permanent Free (30 text, 3 video per UTC
+calendar month); optional Pro trial (50 text, 5 video total, 168 hours, one per
+verified account); Pro (500 text, 50 video per UTC calendar month in staging,
+only with a server-managed unexpired paid entitlement). A trial starts only
+on explicit request, needs no card, never charges, and returns to Free on
+expiry. Free allowance is preserved if a trial expires in the same month.
+Paid entitlements are reserved for a later verified billing integration; no
+payment or public self-service activation is implemented.
+
+Authenticated endpoints: `GET /v1/account` returns plan, remaining units and
+period/trial expiry; `POST /v1/account/trial` starts the one-time trial and
+returns status. Both require a verified user access token. Chat and clip
+routes also require it in account mode, with account, IP, and global limits.
+Use `COACH_ACCOUNT_AI_ENABLED=0` (default) to test accounts without any model
+calls. For local integration tests use the mocked provider or a local model.
+Do not enable hosted AI until provider eligibility, privacy and a monetary
+budget are verified. The Redis cap measures calls, not exact spending.
+Keep commercial staging isolated from the public demo and its provider
+credentials. Account status is checked online; short access-token lifetimes
+and explicit server-side suspension are important because logout does not
+necessarily revoke an already issued access token immediately.
+
+Next: desktop sign-in/session refresh and account UI; verified checkout and
+webhook-based entitlement changes with billing-period allowance; durable
+provider cost ledger and monetary ceiling; signup-abuse, account deletion,
+privacy, code-signing, clean-machine and clip-quality release gates.
+
+### Desktop account preview
+
+The branch includes a nonsecret publisher configuration for the current
+Northflank and Supabase staging projects. Run from the desktop directory:
+
+```sh
+npm ci
+EDITING_HELPER_ACCOUNT_PREVIEW=1 npm start
+```
+
+Choose your editor if prompted, then open Settings to create an account or
+sign in. For email confirmation, use the Supabase Confirm signup email
+template with `{{ .Token }}` (six-digit code); enter that code and the email
+in Settings and select Verify. Confirm email must be enabled. The default
+Supabase email delivery is limited to project-team addresses and two emails
+per hour; set up custom SMTP before public registration. Keep the AI switch
+off while verifying the trial, logout, restart and allowance display. No
+checkout or live subscription is enabled. Password reset and public signup
+abuse protection are required before commercial distribution.
+
+Only the refresh token is stored, encrypted through the OS keyring and bound
+to the configured origins. If secure storage is unavailable, the session is
+memory-only. Tokens never cross the renderer bridge. Signing out attempts
+to revoke the current refresh session and clears the local saved token.
+
+### Signup and authentication troubleshooting
+
+For this preview set `COACH_ACCOUNT_ENABLED=1` and keep
+`COACH_ACCOUNT_AI_ENABLED=0`. The first setting controls account-route
+admission, while the second disables model calls only. Supabase sends
+confirmation email independently of these flags.
+
+In Supabase Auth > Providers > Email, enable Confirm email, set minimum
+password length to 12, and require lowercase, uppercase, digits and symbols.
+The preview validates this policy before sending a signup request. The
+server setting is necessary because other clients can call Supabase directly.
+The verification field only opens after the signup response reports a real
+pending confirmation. Provider acceptance does not establish inbox delivery.
+If the built-in mail service rejects the recipient or limits sending, use
+a project team email for testing or configure custom SMTP. Review Auth logs
+for the exact error code; never share access tokens, passwords or OTPs.

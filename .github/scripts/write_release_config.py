@@ -1,6 +1,7 @@
 """Write a nonsecret judge-demo connection URL for an Electron installer."""
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -23,7 +24,19 @@ def https_origin(name: str, env=None) -> str:
 def build_config(env=None):
     """Fail closed unless a valid publisher HTTPS address is provided."""
     env = env if env is not None else os.environ
-    return {"apiBaseUrl": https_origin("PUBLIC_API_URL", env), "authentication": "guest-demo"}
+    mode = env.get("PUBLIC_AUTH_MODE", "guest-demo")
+    config = {"apiBaseUrl": https_origin("PUBLIC_API_URL", env), "authentication": mode}
+    if mode == "guest-demo":
+        return config
+    if mode != "user-accounts":
+        raise ValueError("PUBLIC_AUTH_MODE must be guest-demo or user-accounts.")
+    project = https_origin("PUBLIC_SUPABASE_URL", env)
+    key = env.get("PUBLIC_SUPABASE_PUBLISHABLE_KEY", "").strip()
+    if not re.fullmatch(r"https://[a-z0-9]+\.supabase\.co", project):
+        raise ValueError("PUBLIC_SUPABASE_URL must be a Supabase project HTTPS origin.")
+    if not re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+", key):
+        raise ValueError("PUBLIC_SUPABASE_PUBLISHABLE_KEY must be a publishable key, not a secret.")
+    return {**config, "supabaseUrl": project, "supabasePublishableKey": key}
 
 
 if __name__ == "__main__":
@@ -33,4 +46,4 @@ if __name__ == "__main__":
         raise SystemExit(str(error)) from None
     destination = Path(__file__).resolve().parents[2] / "desktop" / "src" / "release-config.json"
     destination.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-    print("Generated guest demo connection configuration without credentials.")
+    print("Generated public connection configuration without private credentials.")

@@ -3,7 +3,9 @@ const { app, BrowserWindow, Menu, ipcMain, screen, session, shell, safeStorage }
 const path = require('node:path');
 const core = require('./core');
 const credentials = require('./credentials');
-const releaseConfig = require('./release-config.json');
+const { AccountSession } = require('./accounts');
+const accountPreview = !app.isPackaged && process.env.EDITING_HELPER_ACCOUNT_PREVIEW === '1';
+const releaseConfig = accountPreview ? require('./account-preview-config.json') : require('./release-config.json');
 
 // Ubuntu defaults to Wayland, where apps cannot position their own windows or reliably stay
 // on top. Running through XWayland (X11) makes dragging and always-on-top work. Set
@@ -17,7 +19,9 @@ const MASCOT_SIZE = 80;
 const HIDE_MS = 10 * 60 * 1000;
 const forceNormal = process.argv.includes('--normal-window');
 // Settings for your local development environment only. Never available in packaged releases.
-const publicMode = app.isPackaged || process.env.EDITING_HELPER_PUBLIC_PREVIEW === '1';
+const publicMode = app.isPackaged || accountPreview || process.env.EDITING_HELPER_PUBLIC_PREVIEW === '1';
+const accountMode = publicMode && releaseConfig.authentication === 'user-accounts';
+let accountSession = null;
 const developerMode = !publicMode && process.env.EDITING_HELPER_DEV_SETTINGS === '1';
 const RENDERER = path.join(__dirname, '..', 'renderer');
 
@@ -56,7 +60,7 @@ const publicConfig = () => {
   const { apiBaseUrl: _privateUrl, ...userSettings } = cfg;
   return {
     ...userSettings, normal, supportedApps: core.SUPPORTED_APPS,
-    upcomingApps: core.UPCOMING_APPS, developerMode, publicMode,
+    upcomingApps: core.UPCOMING_APPS, developerMode, publicMode, accountMode,
     ...(developerMode ? {
       apiBaseUrl: cfg.apiBaseUrl,
       accessTokenSaved: Boolean(savedAccessToken),
@@ -256,7 +260,7 @@ function openSettings(mode = 'settings') {
   if (alive(settingsWin)) { settingsWin.show(); settingsWin.focus(); return; }
   const isSetup = mode === 'setup';
   settingsWin = new BrowserWindow({
-    width: 460, height: isSetup ? 380 : (developerMode ? 650 : 480), useContentSize: true,
+    width: 460, height: isSetup ? 380 : (accountMode ? 680 : developerMode ? 650 : 480), useContentSize: true,
     title: isSetup ? 'Editing Coach: setup' : 'Editing Coach: settings',
     resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
     autoHideMenuBar: true, backgroundColor: '#ffffff',
@@ -353,6 +357,17 @@ function registerIpc() {
     return { ok: true, restartNeeded };
   });
 
+  ipcMain.handle('account:action', async (e, action, input) => {
+    if (!isFrom(e, settingsWin) || !accountMode || !accountSession) {
+      return { ok: false, message: 'Account access is not available.' };
+    }
+    if (!['status', 'signup', 'verify', 'login', 'trial', 'logout'].includes(action)) {
+      return { ok: false, message: 'Unknown account action.' };
+    }
+    if (busy && action !== 'status') return { ok: false, message: 'Wait for the current answer before changing your account.' };
+    return accountSession.run(action, input && typeof input === 'object' ? input : {});
+  });
+
   ipcMain.handle('source:open', async (e, url) => {
     if (!isFrom(e, panel) || typeof url !== 'string' || !allowedSourceUrls.has(url)) return false;
     let parsed;
@@ -373,9 +388,9 @@ function registerIpc() {
     if (alive(mascot)) mascot.webContents.send('mascot:busy', true);
     let result;
     try {
-      const connection = publicMode
-        ? core.managedConnection(releaseConfig)
-        : core.activeConnection(cfg, savedAccessToken);
+      const connection = accountMode
+        ? (accountSession ? await accountSession.connection() : { error: 'Account service is not configured.' })
+        : publicMode ? core.managedConnection(releaseConfig) : core.activeConnection(cfg, savedAccessToken);
       result = connection.error
         ? { ok: false, kind: 'config', message: connection.error }
         : await core.postCoach({
@@ -386,8 +401,10 @@ function registerIpc() {
           version: cfg.editorVersion,
           timeoutMs: cfg.timeoutSeconds * 1000,
         });
-    } catch {
-      result = { ok: false, kind: 'unexpected', message: 'Unexpected problem while contacting the server.' };
+    } catch (error) {
+      result = { ok: false, kind: error?.status === 401 ? 'auth' : 'unexpected',
+        message: error?.status === 401 ? 'Sign in to Editing Helper in Settings.' :
+          'Could not contact the coach or account service. Try again.' };
     } finally {
       busy = false;
       if (alive(mascot)) mascot.webContents.send('mascot:busy', false);
@@ -494,6 +511,13 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(null);
     cfgFile = path.join(app.getPath('userData'), 'config.json');
     tokenFile = path.join(app.getPath('userData'), 'access-token.enc');
+    if (accountMode) {
+      try {
+        accountSession = new AccountSession(releaseConfig, {
+          file: path.join(app.getPath('userData'), 'account-refresh.enc'), safeStorage,
+        });
+      } catch { /* Invalid publisher configuration fails closed. */ }
+    }
     cfg = core.loadConfig(cfgFile);
     // Legacy developer token storage is never read or sent by a public packaged build.
     if (!publicMode) {

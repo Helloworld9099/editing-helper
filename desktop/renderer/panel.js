@@ -262,7 +262,7 @@
     const app = cfg && cfg.editor ? cfg.editor + (cfg.editorVersion ? ' ' + cfg.editorVersion : '') : '';
     if (messageCount > 0 || busy) return;
     const prior = log.querySelector('.note');
-    const note = app ? `Ask about ${app}.` : 'Choose your editor in Settings.';
+    const note = cfg?.accountMode ? 'Sign in or manage your plan in Settings. ' + (app ? `Ask about ${app}.` : 'Choose your editor in Settings.') : app ? `Ask about ${app}.` : 'Choose your editor in Settings.';
     if (prior) prior.querySelector('.body').textContent = note;
     else addMessage('note', null, note);
   }

@@ -8,6 +8,7 @@ import sqlite3
 
 from knowledge_rag import SYSTEM_GUIDANCE, index_path, prompt_context, search_notes
 from demo_access import DemoAccess
+from account_access import AccountAccess, AccountStatus
 from quota_limits import CoachBodyLimitMiddleware, MAX_VIDEO_BYTES, VIDEO_PATH, VideoQuota
 from video_analysis import ANALYSIS_FPS, OBSERVATION_GUIDANCE, RECREATION_GUIDANCE, prepare_clip
 from contextlib import asynccontextmanager, contextmanager
@@ -102,24 +103,25 @@ def create_app(*, model=None, timeout=60.0, transport=None, provider=None, quota
     gemini = provider == "gemini"
     hosted = groq or gemini
     auth_mode = os.environ.get("COACH_AUTH_MODE", "shared").strip()
-    if auth_mode not in {"shared", "demo"}:
-        raise ValueError("COACH_AUTH_MODE must be shared or demo.")
+    if auth_mode not in {"shared", "demo", "account"}:
+        raise ValueError("COACH_AUTH_MODE must be shared, demo or account.")
+    account_access = AccountAccess() if auth_mode == "account" else None
     demo_access = None
     managed_redis = None
     if auth_mode == "demo":
         if not hosted:
             raise ValueError("COACH_AUTH_MODE=demo is only supported with a hosted model provider.")
-    if quota_store is None and (auth_mode == "demo" or gemini):
+    if quota_store is None and (auth_mode in {"demo", "account"} or gemini):
         redis_url = os.environ.get("COACH_REDIS_URL", "").strip()
-        if redis_url or auth_mode == "demo":
+        if redis_url or auth_mode in {"demo", "account"}:
             if not redis_url.startswith(("redis://", "rediss://")):
                 raise ValueError("Configure COACH_REDIS_URL with a valid Redis URL for shared quotas.")
             from redis.asyncio import from_url
             managed_redis = from_url(redis_url, decode_responses=True, socket_connect_timeout=3,
                                      socket_timeout=3, health_check_interval=30)
             quota_store = managed_redis
-    if auth_mode == "demo":
-        demo_access = DemoAccess(quota_store)
+    if auth_mode in {"demo", "account"}:
+        demo_access = DemoAccess(quota_store, mode=auth_mode)
     video_quota = VideoQuota(quota_store) if gemini else None
     rag_setting = os.environ.get("COACH_RAG_ENABLED", "0").strip()
     if rag_setting not in {"0", "1"}:
@@ -161,8 +163,8 @@ def create_app(*, model=None, timeout=60.0, transport=None, provider=None, quota
     access_token = os.environ.get("COACH_ACCESS_TOKEN", "").strip()
     if auth_mode == "shared" and not access_token and (hosted or os.environ.get("COACH_REQUIRE_AUTH") == "1"):
         raise ValueError("COACH_ACCESS_TOKEN is required for hosted deployments.")
-    if auth_mode == "demo" and access_token:
-        raise ValueError("COACH_ACCESS_TOKEN must be unset for guest demo mode.")
+    if auth_mode in {"demo", "account"} and access_token:
+        raise ValueError("COACH_ACCESS_TOKEN must be unset for guest demo or account mode.")
     if access_token and not re.fullmatch(r"[A-Za-z0-9._~+/=-]+", access_token):
         raise ValueError("COACH_ACCESS_TOKEN must be a valid bearer token.")
 
@@ -182,6 +184,14 @@ def create_app(*, model=None, timeout=60.0, transport=None, provider=None, quota
             raise HTTPException(401, "A valid coach access token is required.", headers={
                 "WWW-Authenticate": "Bearer",
             })
+
+    async def account_identity(request: Request):
+        if account_access is None:
+            raise HTTPException(404, "Account access is not available on this service.")
+        if not getattr(request.state, "account_admitted", False):
+            await demo_access.admit_account_request(request)
+            request.state.account_admitted = True
+        return await account_access.user_id(request)
 
     @contextmanager
     def model_errors(*, video=False):
@@ -247,6 +257,10 @@ def create_app(*, model=None, timeout=60.0, transport=None, provider=None, quota
         # Reject unauthorized private uploads before receiving large bodies.
         if access_token:
             await require_access_token(await bearer(request))
+        if account_access is not None:
+            account_access.require_ai()
+            await account_identity(request)
+            await account_access.action(request, "check_video")
         if video_quota is None:
             raise HTTPException(503, "Video analysis requires a Gemini-enabled coach server.")
         if demo_access is not None:
@@ -262,9 +276,23 @@ def create_app(*, model=None, timeout=60.0, transport=None, provider=None, quota
         # Liveness is independent of model availability.
         return {"status": "ok"}
 
+    if account_access is not None:
+        @api.get("/v1/account", response_model=AccountStatus)
+        async def account_status(request: Request):
+            await account_identity(request)
+            return await account_access.action(request, "status")
+
+        @api.post("/v1/account/trial", response_model=AccountStatus)
+        async def start_trial(request: Request):
+            await account_identity(request)
+            return await account_access.action(request, "start_trial")
+
     @api.post("/v1/coach", response_model=CoachReply, response_model_exclude_none=True,
               dependencies=[Depends(require_access_token)] if access_token else [])
     async def coach(body: CoachRequest, request: Request):
+        if account_access is not None:
+            account_access.require_ai()
+            await account_identity(request)
         slot = request.app.state.slot
         if slot.locked():
             raise HTTPException(429, "Coach is busy. Try again in a moment.",
@@ -272,8 +300,15 @@ def create_app(*, model=None, timeout=60.0, transport=None, provider=None, quota
         async with slot:
             # Only validated, admitted guest requests consume the shared budget.
             # Quota checks still fail closed before any upstream model request.
+            if account_access is not None:
+                await account_access.action(request, "check_text")
             if demo_access is not None:
                 await demo_access.charge(request)
+            if account_access is not None:
+                # All global and individual reservations precede provider calls.
+                # A losing race can conservatively consume a global slot, never
+                # permit extra usage. A provider failure is not refunded yet.
+                await account_access.action(request, "charge_text")
             with model_errors():
                 async with asyncio.timeout(timeout):
                     notes = retrieve_notes(body.question, body.editor, body.version)
@@ -286,7 +321,7 @@ def create_app(*, model=None, timeout=60.0, transport=None, provider=None, quota
                     model_question = question + prompt_context(notes)
                     if gemini:
                         payload = {"contents": [{"role": "user", "parts": [{"text": model_question}]}]}
-                        if auth_mode == "demo":
+                        if auth_mode in {"demo", "account"}:
                             # Cap response generation for billed public endpoints.
                             payload["generationConfig"] = {"maxOutputTokens": 2048}
                         if rag_enabled:
@@ -315,6 +350,11 @@ def create_app(*, model=None, timeout=60.0, transport=None, provider=None, quota
     @api.post(VIDEO_PATH, response_model=CoachReply, response_model_exclude_none=True,
               dependencies=[Depends(require_access_token)] if access_token else [])
     async def coach_video(request: Request):
+        # Defense in depth: the early upload guard also authenticates before
+        # reading bytes. Keep the route itself protected if middleware changes.
+        if account_access is not None:
+            account_access.require_ai()
+            await account_identity(request)
         if video_quota is None:
             raise HTTPException(503, "Video analysis requires a Gemini-enabled coach server.")
         if request.headers.get("content-type", "").split(";", 1)[0].lower() != "multipart/form-data":
@@ -342,6 +382,8 @@ def create_app(*, model=None, timeout=60.0, transport=None, provider=None, quota
             # remaining allowance while the client was uploading.
             if demo_access is not None:
                 await demo_access.charge(request, video_quota, check_only=True)
+            if account_access is not None:
+                await account_access.action(request, "check_video")
             try:
                 async with asyncio.timeout(25):
                     clip_parts, duration, motion, flash = await prepare_clip(data, filename)
@@ -351,6 +393,8 @@ def create_app(*, model=None, timeout=60.0, transport=None, provider=None, quota
                 await demo_access.charge(request, video_quota)
             else:
                 await video_quota.charge()
+            if account_access is not None:
+                await account_access.action(request, "charge_video")
 
             with model_errors(video=True):
                 async with asyncio.timeout(timeout):
