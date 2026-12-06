@@ -2,10 +2,11 @@
 // The only bridge between the web UI and the app. The UI has no Node access and no network access.
 const { contextBridge, ipcRenderer } = require('electron');
 
-const EVENTS = new Set(['panel:shown', 'panel:side', 'mascot:busy', 'mascot:badge']);
+const EVENTS = new Set(['panel:shown', 'panel:side', 'panel:config-changed', 'mascot:busy', 'mascot:badge']);
 
 contextBridge.exposeInMainWorld('coach', {
   getConfig: () => ipcRenderer.invoke('config:get'),
+  accountAction: (action, input) => ipcRenderer.invoke('account:action', action, input),
   saveConfig: (c) => ipcRenderer.invoke('config:save', c),
   ask: (question) => ipcRenderer.invoke('coach:ask', String(question)),
   analyzeVideo: (question, extension, bytes) =>

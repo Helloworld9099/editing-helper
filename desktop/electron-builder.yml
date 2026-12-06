@@ -6,6 +6,7 @@ directories:
 asar: true
 files:
   - src/**/*
+  - '!src/account-preview-config.json'
   - renderer/**/*
   - package.json
   - node_modules/marked/**/*

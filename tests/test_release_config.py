@@ -41,6 +41,25 @@ class ReleaseConfigTests(unittest.TestCase):
             with self.subTest(settings=settings), self.assertRaises(ValueError):
                 release_config.build_config(settings)
 
+    def test_account_build_includes_only_public_configuration(self):
+        settings = {
+            "PUBLIC_AUTH_MODE": "user-accounts", "PUBLIC_API_URL": "https://coach.example.com",
+            "PUBLIC_SUPABASE_URL": "https://project.supabase.co",
+            "PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_test",
+            "SUPABASE_SECRET_KEY": "sb_secret_never_ship",
+            "COACH_ACCESS_TOKEN": "never-ship",
+        }
+        cfg = release_config.build_config(settings)
+        self.assertEqual(cfg, {
+            "apiBaseUrl": "https://coach.example.com", "authentication": "user-accounts",
+            "supabaseUrl": "https://project.supabase.co", "supabasePublishableKey": "sb_publishable_test",
+        })
+        for name, value in (("PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_secret_bad"),
+                            ("PUBLIC_SUPABASE_URL", "https://untrusted.example.com"),
+                            ("PUBLIC_AUTH_MODE", "invalid")):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                release_config.build_config({**settings, name: value})
+
     def test_publisher_does_not_need_account_settings(self):
         self.assertEqual(release_config.build_config({
             "PUBLIC_API_URL": "https://demo.example.com",

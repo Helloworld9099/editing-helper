@@ -139,3 +139,28 @@ Next: desktop sign-in/session refresh and account UI; verified checkout and
 webhook-based entitlement changes with billing-period allowance; durable
 provider cost ledger and monetary ceiling; signup-abuse, account deletion,
 privacy, code-signing, clean-machine and clip-quality release gates.
+
+### Desktop account preview
+
+The branch includes a nonsecret publisher configuration for the current
+Northflank and Supabase staging projects. Run from the desktop directory:
+
+```sh
+npm ci
+EDITING_HELPER_ACCOUNT_PREVIEW=1 npm start
+```
+
+Choose your editor if prompted, then open Settings to create an account or
+sign in. For email confirmation, use the Supabase Confirm signup email
+template with `{{ .Token }}` (six-digit code); enter that code and the email
+in Settings and select Verify. Confirm email must be enabled. The default
+Supabase email delivery is limited to project-team addresses and two emails
+per hour; set up custom SMTP before public registration. Keep the AI switch
+off while verifying the trial, logout, restart and allowance display. No
+checkout or live subscription is enabled. Password reset and public signup
+abuse protection are required before commercial distribution.
+
+Only the refresh token is stored, encrypted through the OS keyring and bound
+to the configured origins. If secure storage is unavailable, the session is
+memory-only. Tokens never cross the renderer bridge. Signing out attempts
+to revoke the current refresh session and clears the local saved token.

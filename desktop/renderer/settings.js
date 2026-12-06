@@ -80,6 +80,68 @@
     $('urlWarn').textContent = warnText(url.value);
   }
 
+  if (cfg.accountMode === true && mode === 'settings') {
+    const section = $('accountSection');
+    section.hidden = false;
+    let working = false;
+    const controls = [...section.querySelectorAll('input, button')];
+    function renderAccount(result) {
+      $('accountMessage').textContent = result.message || '';
+      const signedIn = result.signedIn === true;
+      $('accountCredentials').hidden = signedIn;
+      $('accountSummary').hidden = !signedIn;
+      if (signedIn) {
+        const labels = { free: 'Free', pro_trial: 'Pro trial', pro: 'Pro' };
+        $('accountPlan').textContent = labels[result.plan] || 'Signed in';
+        $('accountUsage').textContent = Number.isInteger(result.text_remaining)
+          ? result.text_remaining + ' text questions · ' + result.video_remaining + ' clip analyses remaining'
+          : 'Refresh to load your allowance.';
+        $('accountPeriod').textContent = result.period_ends_at
+          ? 'Current allowance ends ' + new Date(result.period_ends_at).toLocaleDateString() : '';
+        $('accountPersistence').textContent = result.persistent === false
+          ? 'Secure keyring unavailable: this session is only saved in memory.' : '';
+        $('accountTrial').hidden = result.plan !== 'free' || result.trial_available !== true;
+        $('accountTrialNote').hidden = $('accountTrial').hidden && result.plan !== 'pro_trial';
+        $('accountUpgrade').hidden = result.plan === 'pro';
+      }
+    }
+    async function accountAction(action) {
+      if (working) return;
+      if (action === 'trial' && !window.confirm('Start your one-time seven-day Pro trial now? No payment is required.')) return;
+      working = true;
+      controls.forEach(control => { control.disabled = true; });
+      $('accountMessage').textContent = 'Contacting account service…';
+      let result;
+      try {
+        const input = {};
+        if (['signup', 'verify', 'login'].includes(action)) input.email = $('accountEmail').value.trim();
+        if (['signup', 'login'].includes(action)) input.password = $('accountPassword').value;
+        if (action === 'verify') input.code = $('accountCode').value.trim();
+        $('accountPassword').value = '';
+        $('accountCode').value = '';
+        result = await api.accountAction(action, input);
+      } catch { result = { ok: false, message: 'Could not contact the account service.' }; }
+      finally {
+        working = false;
+        controls.forEach(control => { control.disabled = false; });
+        $('accountUpgrade').disabled = true;
+      }
+      if (!result || typeof result !== 'object') result = { ok: false, message: 'Account service unavailable.' };
+      if (result.ok || typeof result.signedIn === 'boolean') renderAccount(result);
+      else $('accountMessage').textContent = result.message || 'Account service unavailable.';
+    }
+    for (const [id, action] of Object.entries({
+      accountLogin: 'login', accountSignup: 'signup', accountVerify: 'verify',
+      accountTrial: 'trial', accountLogout: 'logout', accountRefresh: 'status',
+    })) $(id).addEventListener('click', () => void accountAction(action));
+    for (const [id, action] of [['accountPassword', 'login'], ['accountCode', 'verify']]) {
+      $(id).addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); void accountAction(action); }
+      });
+    }
+    void accountAction('status');
+  }
+
   let saving = false;
   $('form').addEventListener('submit', async (e) => {
     e.preventDefault();

@@ -23,6 +23,38 @@
     <p class="muted">Your editor and version are sent with each question. Check menu names and paid features before following advice.</p>
 
     <div class="settings-only">
+      <section id="accountSection" class="account-section" hidden aria-labelledby="accountTitle">
+        <h2 id="accountTitle">Your account</h2>
+        <div id="accountCredentials">
+          <label for="accountEmail">Email</label>
+          <input id="accountEmail" type="email" maxlength="254" autocomplete="username" placeholder="you@example.com">
+          <label for="accountPassword">Password</label>
+          <input id="accountPassword" type="password" maxlength="1024" autocomplete="current-password">
+          <div class="account-actions">
+            <button id="accountLogin" class="primary" type="button">Sign in</button>
+            <button id="accountSignup" class="ghost" type="button">Create account</button>
+          </div>
+          <label for="accountCode">Email confirmation code</label>
+          <div class="account-actions">
+            <input id="accountCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">
+            <button id="accountVerify" class="ghost" type="button">Verify</button>
+          </div>
+          <p class="muted">New accounts need a verified email and a password of at least 12 characters.</p>
+        </div>
+        <div id="accountSummary" hidden>
+          <div class="account-plan"><strong id="accountPlan">Account</strong><span id="accountPeriod" class="muted"></span></div>
+          <p id="accountUsage"></p>
+          <p id="accountPersistence" class="muted"></p>
+          <div class="account-actions">
+            <button id="accountTrial" class="primary" type="button" hidden>Start 7-day Pro trial</button>
+            <button id="accountUpgrade" class="ghost" type="button" disabled>Upgrade to Pro (coming soon)</button>
+            <button id="accountLogout" class="ghost" type="button">Sign out</button>
+          </div>
+          <p id="accountTrialNote" class="muted">No card required. Returns to Free after 7 days.</p>
+        </div>
+        <button id="accountRefresh" class="ghost" type="button">Refresh account</button>
+        <p id="accountMessage" role="status" aria-live="polite" class="muted"></p>
+      </section>
       <div class="developer-only">
       <label for="url">Server address</label>
       <input id="url" type="text" autocomplete="off" spellcheck="false">

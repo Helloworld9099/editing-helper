@@ -20,7 +20,17 @@ STUB = """
   window.__selectEditor = (name, version = '') => { cfg.editor = name; cfg.editorVersion = version; window.__emit('panel:config-changed'); };
   window.__resolveAsk = (r) => pending && pending(r);
   window.__saveResult = {ok:true, restartNeeded:false};
+  let account = { ok:true, signedIn:false };
   window.coach = {
+    accountAction: async (action, input) => {
+      calls.push(['account', action, Object.keys(input || {})]);
+      if (action === 'signup') return {ok:true,signedIn:false,message:'Check your email for the confirmation code.'};
+      if (action === 'verify' || action === 'login') account = {ok:true,signedIn:true,persistent:true,
+        plan:'free',trial_available:true,period_ends_at:'2027-01-01T00:00:00Z',text_remaining:30,video_remaining:3};
+      if (action === 'trial') account = {...account,plan:'pro_trial',trial_available:false,text_remaining:50,video_remaining:5};
+      if (action === 'logout') account = {ok:true,signedIn:false};
+      return account;
+    },
     getConfig: async () => cfg,
     saveConfig: async (c) => { calls.push(['save', c]); return window.__saveResult; },
     ask: (q) => { calls.push(['ask', q]); return new Promise(r => { pending = r; }); },
@@ -353,6 +363,31 @@ with sync_playwright() as pw:
           not errs and not p.locator("#auth").count() and not p.locator("#email").count()
           and not p.locator("#accessToken").count()
           and not p.locator("#url").count(), errs)
+
+    p, errs = open_page("settings.html", cfg={"accountMode": True},
+                        query="?mode=settings", size=(460, 680))
+    check("accounts: signup and login visible; developer credentials hidden",
+          p.is_visible("#accountSection") and p.is_visible("#accountLogin")
+          and p.is_hidden("#url") and p.is_hidden("#accessToken"), errs)
+    p.fill("#accountEmail", "test@example.com")
+    p.fill("#accountPassword", "a-long-test-password")
+    p.click("#accountSignup")
+    p.wait_for_function("() => document.querySelector('#accountMessage').textContent.includes('confirmation code')")
+    check("accounts: password cleared after signup", p.input_value("#accountPassword") == "")
+    p.fill("#accountCode", "123456")
+    p.click("#accountVerify")
+    p.wait_for_function("() => document.querySelector('#accountPlan').textContent === 'Free'")
+    check("accounts: Free plan and remaining allowance displayed",
+          "30 text questions" in p.inner_text("#accountUsage") and p.is_visible("#accountTrial"))
+    p.on("dialog", lambda dialog: dialog.accept())
+    p.click("#accountTrial")
+    p.wait_for_function("() => document.querySelector('#accountPlan').textContent === 'Pro trial'")
+    check("accounts: trial activation shows new allowance and cannot restart",
+          "50 text questions" in p.inner_text("#accountUsage") and p.is_hidden("#accountTrial")
+          and p.is_disabled("#accountUpgrade"))
+    p.click("#accountLogout")
+    p.wait_for_function("() => !document.querySelector('#accountCredentials').hidden")
+    check("accounts: sign out restores login without errors", p.is_hidden("#accountSummary") and not errs, errs)
 
     b.close()
 
