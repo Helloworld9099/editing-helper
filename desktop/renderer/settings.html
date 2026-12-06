@@ -29,12 +29,12 @@
           <label for="accountEmail">Email</label>
           <input id="accountEmail" type="email" maxlength="254" autocomplete="username" placeholder="you@example.com">
           <label for="accountPassword">Password</label>
-          <input id="accountPassword" type="password" maxlength="1024" autocomplete="current-password">
+          <input id="accountPassword" type="password" maxlength="1024" autocomplete="current-password" aria-describedby="accountPasswordHint">
+          <p class="muted password-hint" id="accountPasswordHint" aria-live="polite">New passwords: 12+ characters, including uppercase and lowercase letters, a number and a special character.</p>
           <div class="account-actions">
             <button id="accountLogin" class="primary" type="button">Sign in</button>
             <button id="accountSignup" class="ghost" type="button">Create account</button>
           </div>
-          <p class="muted" id="accountPasswordHint">New passwords: 12+ characters, including uppercase and lowercase letters, a number and a special character.</p>
           <div id="accountConfirmation" hidden>
             <label for="accountCode">Email confirmation code</label>
             <div class="account-actions">
@@ -55,7 +55,6 @@
           </div>
           <p id="accountTrialNote" class="muted">No card required. Returns to Free after 7 days.</p>
         </div>
-        <button id="accountRefresh" class="ghost" type="button">Refresh account</button>
         <p id="accountMessage" role="status" aria-live="polite" class="muted"></p>
       </section>
       <div class="developer-only">

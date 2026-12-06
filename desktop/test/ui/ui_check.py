@@ -370,13 +370,21 @@ with sync_playwright() as pw:
           p.is_visible("#accountSection") and p.is_visible("#accountLogin")
           and p.is_hidden("#url") and p.is_hidden("#accessToken"), errs)
     check("accounts: confirmation code hidden before signup", p.is_hidden("#accountConfirmation"))
+    check("accounts: no manual refresh button; status loads automatically",
+          p.locator("#accountRefresh").count() == 0
+          and p.evaluate("window.__calls.some(c=>c[0]==='account'&&c[1]==='status')"))
     p.fill("#accountEmail", "test@example.com")
     p.fill("#accountPassword", "weakpassword")
     p.click("#accountSignup")
     check("accounts: weak password rejected before IPC and confirmation remains hidden",
-          "12 characters" in p.inner_text("#accountMessage") and p.is_hidden("#accountConfirmation")
+          "12 characters" in p.inner_text("#accountPasswordHint") and p.is_hidden("#accountConfirmation")
+          and p.get_attribute("#accountPassword", "aria-invalid") == "true"
+          and p.is_hidden("#accountMessage")
           and not p.evaluate("window.__calls.some(c=>c[0]==='account'&&c[1]==='signup')"))
     p.fill("#accountPassword", "Long-test-password1!")
+    check("accounts: editing password clears inline error",
+          p.get_attribute("#accountPassword", "aria-invalid") is None
+          and "New passwords:" in p.inner_text("#accountPasswordHint"))
     p.click("#accountSignup")
     p.wait_for_function("() => !document.querySelector('#accountConfirmation').hidden")
     check("accounts: confirmation only appears after successful signup", p.is_visible("#accountCode"))

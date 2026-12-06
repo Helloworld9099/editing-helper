@@ -39,5 +39,8 @@ body[data-mode="setup"] .buttons { margin-top: 10px; }
 .account-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 9px; }
 .account-actions input { flex: 1; min-width: 110px; }
 .account-plan { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-#accountRefresh { margin-top: 10px; }
-#accountMessage { overflow-wrap: anywhere; }
+#accountMessage { overflow-wrap: anywhere; margin-top: 10px; }
+#accountMessage:empty { display: none; }
+.password-hint { margin-top: 6px; overflow-wrap: anywhere; font-size: 12px; }
+.account-section .invalid { color: var(--error); }
+.account-section input[aria-invalid="true"] { border-color: var(--error); }

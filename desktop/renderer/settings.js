@@ -85,6 +85,17 @@
     section.hidden = false;
     let working = false;
     let confirmationEmail = '';
+    const passwordField = $('accountPassword');
+    const passwordHint = $('accountPasswordHint');
+    const passwordHelp = passwordHint.textContent;
+    const passwordError = 'Use at least 12 characters, including an uppercase letter, a lowercase letter, a number and a special character.';
+    function setPasswordError(message = '') {
+      passwordHint.textContent = message || passwordHelp;
+      passwordHint.classList.toggle('invalid', Boolean(message));
+      if (message) passwordField.setAttribute('aria-invalid', 'true');
+      else passwordField.removeAttribute('aria-invalid');
+    }
+    passwordField.addEventListener('input', () => setPasswordError());
     const controls = [...section.querySelectorAll('input, button')];
     function syncConfirmation() {
       $('accountConfirmation').hidden = !confirmationEmail ||
@@ -93,7 +104,11 @@
     }
     $('accountEmail').addEventListener('input', syncConfirmation);
     function renderAccount(result) {
-      $('accountMessage').textContent = result.message || '';
+      const isPasswordError = result.ok === false &&
+        (result.message === passwordError || result.message === 'Use a password of no more than 72 UTF-8 bytes.');
+      $('accountMessage').textContent = isPasswordError ? '' : result.message || '';
+      $('accountMessage').classList.toggle('invalid', !result.ok && !isPasswordError);
+      if (isPasswordError) setPasswordError(result.message);
       const signedIn = result.signedIn === true;
       $('accountCredentials').hidden = signedIn;
       $('accountSummary').hidden = !signedIn;
@@ -108,7 +123,7 @@
         $('accountPlan').textContent = labels[result.plan] || 'Signed in';
         $('accountUsage').textContent = Number.isInteger(result.text_remaining)
           ? result.text_remaining + ' text questions · ' + result.video_remaining + ' clip analyses remaining'
-          : 'Refresh to load your allowance.';
+          : 'Allowance unavailable. Reopen Settings to try again.';
         $('accountPeriod').textContent = result.period_ends_at
           ? 'Current allowance ends ' + new Date(result.period_ends_at).toLocaleDateString() : '';
         $('accountPersistence').textContent = result.persistent === false
@@ -124,18 +139,22 @@
       if (action === 'signup') {
         confirmationEmail = '';
         syncConfirmation();
-        const password = $('accountPassword').value;
+        setPasswordError();
+        const password = passwordField.value;
         const symbols = "!@#$%^&*()_+-=[]{};'\\:\"|<>?,./`~";
         if ([...password].length < 12 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) ||
             !/[0-9]/.test(password) || ![...password].some(c => symbols.includes(c))) {
-          $('accountMessage').textContent = 'Use at least 12 characters, including an uppercase letter, a lowercase letter, a number and a special character.';
-          $('accountPassword').focus();
+          $('accountMessage').textContent = '';
+          setPasswordError(passwordError);
+          passwordField.focus();
           return;
         }
       }
       if (action === 'trial' && !window.confirm('Start your one-time seven-day Pro trial now? No payment is required.')) return;
       working = true;
+      setPasswordError();
       controls.forEach(control => { control.disabled = true; });
+      $('accountMessage').classList.remove('invalid');
       $('accountMessage').textContent = 'Contacting account service…';
       let result;
       try {
@@ -154,12 +173,15 @@
       }
       if (!result || typeof result !== 'object') result = { ok: false, message: 'Account service unavailable.' };
       if (result.ok || typeof result.signedIn === 'boolean') renderAccount(result);
-      else $('accountMessage').textContent = result.message || 'Account service unavailable.';
+      else {
+        $('accountMessage').textContent = result.message || 'Account service unavailable.';
+        $('accountMessage').classList.add('invalid');
+      }
       if (action === 'signup' && result.ok && !$('accountConfirmation').hidden) $('accountCode').focus();
     }
     for (const [id, action] of Object.entries({
       accountLogin: 'login', accountSignup: 'signup', accountVerify: 'verify',
-      accountTrial: 'trial', accountLogout: 'logout', accountRefresh: 'status',
+      accountTrial: 'trial', accountLogout: 'logout',
     })) $(id).addEventListener('click', () => void accountAction(action));
     for (const [id, action] of [['accountPassword', 'login'], ['accountCode', 'verify']]) {
       $(id).addEventListener('keydown', e => {
