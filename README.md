@@ -35,7 +35,8 @@ Replace `0.2.0` with the version you downloaded. Launch **Editing Helper** from 
 2. Click the floating mascot to open the chat.
 3. Type an editing question and send it. Follow the returned instructions in your own editor.
 4. To recreate an effect, attach a 1–5 second MP4, MOV, or WebM (up to 10 MiB), then send it with an optional question. Editing Helper identifies likely effects and suggests recreation steps for your selected editor.
-5. Drag the mascot to reposition it. Right-click it to access settings and chat size, or to **Quit Editing Coach** completely.
+5. Turn on **Learn mode** to ask a question as a lesson. The teacher gives a small step, waits for your report, and adapts to your progress. Use **New lesson** to start a different topic, or turn Learn mode off for normal quick answers. Video attachments remain available in normal mode.
+6. Drag the mascot to reposition it. Right-click it to access settings and chat size, or to **Quit Editing Coach** completely.
 
 Closing the chat panel hides the chat; quitting the mascot closes the application. If floating windows do not behave correctly on your system, use **Normal window mode** in Settings and restart the app.
 
@@ -43,7 +44,7 @@ Closing the chat panel hides the chat; quitting the mascot closes the applicatio
 
 ## Privacy, reliability and limitations
 
-- Text requests send the question, selected editor, and optional version to the hosted backend and Google Gemini. If you attach and send a reference clip, the original clip is uploaded to the backend; a normalized video without audio or source metadata, together with visual analysis, is sent to Gemini. Uploads are not automatic. Do not submit private, confidential, or unauthorized footage.
+- Text requests send the question, selected editor, and optional version to the hosted backend and Google Gemini. Learn mode also sends bounded excerpts of your current lesson goal and the latest teacher reply with follow-up questions. The lesson is kept in the open panel, is not a persistent student profile, and cannot verify that you completed a step. If you attach and send a reference clip, the original clip is uploaded to the backend; a normalized video without audio or source metadata, together with visual analysis, is sent to Gemini. Uploads are not automatic. Do not submit private, confidential, or unauthorized footage.
 - The backend uses temporary files for decoding and removes them when processing ends, including normal error paths. Google Gemini's handling and retention of submitted content are governed by the applicable [Gemini API terms](https://ai.google.dev/gemini-api/terms); the project does not promise provider-side deletion. Editing Helper does not capture the screen or control your editing program.
 - Provider keys and Redis credentials stay on the server. The public installer contains the demo HTTPS address, not a shared access token.
 - The public demo has finite per-IP and shared limits on AI calls, video analyses, and upload attempts. A video analysis reserves two AI calls. HTTP 429 indicates a usage or concurrency limit; retry later. HTTP 503 may indicate that the service, provider, or usage protection is unavailable. This is an account-free, limited-access demo, not an unlimited production service.
