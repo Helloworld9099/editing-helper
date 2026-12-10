@@ -14,6 +14,12 @@
   const filename = document.getElementById('filename');
   const clipDetail = document.getElementById('clip-detail');
   const MAX_CHARS = 1000;
+  const learn = window.editingLearn;
+  const learnBtn = document.getElementById('learn-mode');
+  const learnHint = document.getElementById('learn-hint');
+  let learnMode = false;
+  let lesson = null;
+  let editorKey = null;
   const MAX_VIDEO_BYTES = 10 * 1024 * 1024;
   let busy = false;
   let clip = null;
@@ -22,13 +28,26 @@
 
   function syncControls() {
     const length = input.value.length;
-    counter.textContent = length + ' / ' + MAX_CHARS;
-    counter.classList.toggle('near-limit', length >= MAX_CHARS);
+    const max = learnMode ? learn.limit(lesson) : MAX_CHARS;
+    input.maxLength = max;
+    counter.textContent = length + ' / ' + max;
+    counter.classList.toggle('near-limit', length >= max);
     const hasDraft = Boolean(input.value.trim() || clip);
-    sendBtn.disabled = busy || !hasDraft || length > MAX_CHARS;
-    clearBtn.disabled = busy || !hasDraft;
-    attachBtn.disabled = busy;
+    sendBtn.disabled = busy || !hasDraft || length > max;
+    clearBtn.disabled = busy || (!hasDraft && !(learnMode && messageCount > 0));
+    clearBtn.textContent = learnMode ? 'New lesson' : 'Clear chat';
+    attachBtn.disabled = busy || learnMode;
+    attachBtn.title = learnMode ? 'Video attachments are available in normal mode' : 'Attach a 1–5 second video up to 10 MiB';
     removeBtn.disabled = busy;
+    learnBtn.disabled = busy || Boolean(clip);
+    learnBtn.setAttribute('aria-pressed', String(learnMode));
+    learnBtn.title = clip ? 'Remove the attachment before starting a lesson' : 'Learn one step at a time; recent lesson context is sent to the coach server';
+    learnHint.textContent = learnMode
+      ? (lesson ? 'On · report your progress' : 'On · ask what to learn')
+      : 'Off · quick answers';
+    input.placeholder = learnMode
+      ? (lesson ? 'Done, stuck, or what happened?' : 'What do you want to learn?')
+      : 'How can I make this shot better?';
     log.classList.toggle('empty', messageCount === 0);
     if (messageCount > 0) log.querySelector('.note')?.remove();
   }
@@ -46,7 +65,7 @@
   function selectClip() {
     const file = picker.files[0];
     picker.value = '';
-    if (busy || !file) return;
+    if (busy || learnMode || !file) return;
     const extension = file.name.split('.').pop().toLowerCase();
     if (!/\.(mp4|mov|webm)$/i.test(file.name)) {
       addMessage('error', null, 'Choose an MP4, MOV or WebM video.');
@@ -158,10 +177,15 @@
     if (busy) return;                       // no duplicate submits
     const q = input.value.trim();
     if (!q && !clip) return;
-    if (q.length > MAX_CHARS) {
-      addMessage('error', null, `That question is too long (limit ${MAX_CHARS} characters).`);
+    const max = learnMode ? learn.limit(lesson) : MAX_CHARS;
+    if (q.length > max) {
+      addMessage('error', null, `That question is too long (limit ${max} characters).`);
       return;
     }
+    const isLesson = learnMode;
+    const currentLesson = lesson;
+    const selectedEditor = editorKey;
+    const requestQuestion = isLesson ? learn.question(currentLesson, q) : q;
     input.value = '';
     const reference = clip;
     const label = reference ? reference.file.name : '';
@@ -171,14 +195,15 @@
     try {
       result = reference
         ? await api.analyzeVideo(q, reference.extension, await reference.file.arrayBuffer())
-        : await api.ask(q);
+        : await api.ask(requestQuestion);
     } catch {
       result = { ok: false, message: 'Something went wrong inside the app. Try again.' };
     }
     setBusy(false);
     if (result && result.ok) {
       if (reference) removeClip();
-      addMessage('coach', 'Coach', result.answer, result.sources);
+      if (isLesson && editorKey === selectedEditor) lesson = learn.advance(currentLesson, q, result.answer);
+      addMessage('coach', isLesson ? 'Teacher' : 'Coach', result.answer, result.sources);
     } else {
       addMessage('error', null, (result && result.message) || 'Something went wrong. Try again.');
       if (!input.value.trim()) input.value = q;   // let the user retry without retyping
@@ -215,6 +240,12 @@
     api.resizePanel('key', ...directions[e.key]);
   });
 
+  learnBtn.addEventListener('click', () => {
+    if (learnBtn.disabled) return;
+    learnMode = !learnMode;
+    lesson = null;
+    syncControls();
+  });
   sendBtn.addEventListener('click', submit);
   input.addEventListener('input', syncControls);
   attachBtn.addEventListener('click', () => picker.click());
@@ -244,6 +275,7 @@
     log.replaceChildren();
     api.clearSources?.();
     messageCount = 0;
+    lesson = null;
     input.value = '';
     removeClip();
     syncControls();
@@ -260,6 +292,11 @@
     let cfg;
     try { cfg = await api.getConfig(); } catch { /* show the generic guidance */ }
     const app = cfg && cfg.editor ? cfg.editor + (cfg.editorVersion ? ' ' + cfg.editorVersion : '') : '';
+    if (cfg && editorKey !== app) {
+      editorKey = app;
+      lesson = null;
+      syncControls();
+    }
     if (messageCount > 0 || busy) return;
     const prior = log.querySelector('.note');
     const note = app ? `Ask about ${app}.` : 'Choose your editor in Settings.';
